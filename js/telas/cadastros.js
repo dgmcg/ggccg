@@ -114,7 +114,7 @@ async function usuarios(el) {
   }
   const executar = async (acao, dados, sucesso) => {
     try { await api.gerenciarUsuario(acao, dados); aviso(sucesso, 'ok'); recarregar(); return true; }
-    catch (e) { aviso(e.message, 'erro'); return false; }
+    catch (e) { aviso(e.message, 'erro'); recarregar(); return false; }
   };
 
   async function novo() {
