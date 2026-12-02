@@ -12,6 +12,18 @@ function apiSupabase() {
   const sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY, { auth: { persistSession: true } });
   const ok = ({ data, error }) => { if (error) throw new Error(traduzirErro(error.message)); return data; };
   let perfilCache = null;
+  // Chama uma Edge Function e traz a mensagem de erro dela (e não a genérica "non-2xx").
+  async function invocar(nome, corpo) {
+    const { data, error } = await sb.functions.invoke(nome, { body: corpo });
+    if (error) {
+      let msg = error.message;
+      try { const j = await error.context.json(); if (j?.erro) msg = j.erro; } catch { /* sem corpo */ }
+      if (/Failed to send a request|not found|404/i.test(msg)) msg = `A função "${nome}" não foi encontrada no Supabase. Veja o guia de implantação.`;
+      throw new Error(traduzirErro(msg));
+    }
+    if (data?.erro) throw new Error(data.erro);
+    return data;
+  }
 
   return {
     demo: false,
@@ -38,12 +50,9 @@ function apiSupabase() {
     },
     async salvarConfigUnidade(codigo, campos) { return ok(await sb.from('unidades_config').upsert({ unidade_codigo: codigo, ...campos, atualizado_em: new Date().toISOString() })); },
     async incluirUnidadeManual(u) { return ok(await sb.from('unidades').insert({ ...u, origem: 'manual' })); },
-    async sincronizarUnidades() {
-      const { data, error } = await sb.functions.invoke('sincronizar-unidades', { body: {} });
-      if (error) throw new Error(traduzirErro(error.message));
-      if (data?.erro) throw new Error(data.erro);
-      return data;
-    },
+    async sincronizarUnidades() { return invocar('sincronizar-unidades', {}); },
+    // Cadastro, exclusão e senha de usuários (função "gerenciar-usuarios"; só admin e gestora).
+    async gerenciarUsuario(acao, dados = {}) { return invocar('gerenciar-usuarios', { acao, site: location.href.split('#')[0], ...dados }); },
     async perfis() { return ok(await sb.from('perfis').select('*').order('nome')); },
     async salvarPerfil(id, campos) { perfilCache = null; return ok(await sb.from('perfis').update(campos).eq('id', id)); },
     async regras() { return ok(await sb.from('regras').select('*').order('codigo')); },
@@ -178,6 +187,19 @@ function apiDemo() {
     async sincronizarUnidades() { throw new Error(MODO_TREINO ? 'No modo treinamento as unidades são fictícias: não há sincronização.' : 'No modo demonstração não há base única para sincronizar.'); },
     async perfis() { return db.perfis; },
     async salvarPerfil(id, campos) { Object.assign(db.perfis.find((p) => p.id === id), campos); if (id === db.usuario.id) Object.assign(db.usuario, campos); salvar(); },
+    async gerenciarUsuario(acao, d = {}) {
+      if (!gestao()) throw new Error('Só a gestora ou o administrador gerenciam usuários.');
+      if (acao === 'criar') {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email || '')) throw new Error('Informe um e-mail válido.');
+        if (db.perfis.some((p) => p.email === d.email.toLowerCase() && !p.excluido)) throw new Error('Já existe um usuário com este e-mail.');
+        db.perfis.push({ id: uid(), nome: d.nome, email: d.email.toLowerCase(), perfil: d.perfil, ativo: true, excluido: false });
+      } else if (acao === 'excluir') {
+        if (d.id === db.usuario.id) throw new Error('Você não pode excluir o próprio usuário.');
+        db.perfis = db.perfis.filter((p) => p.id !== d.id);   // no treinamento, apaga de vez
+      } else if (acao === 'senha' && String(d.senha || '').length < 8) throw new Error('A senha provisória precisa ter pelo menos 8 caracteres.');
+      salvar();
+      return { ok: true };
+    },
     async regras() { return db.regras; },
     async salvarRegra(codigo, campos) { if (!gestao()) throw new Error('O seu perfil não tem permissão para esta ação.'); Object.assign(db.regras.find((r) => r.codigo === codigo), campos); salvar(); },
     async painel(ano) {

@@ -71,16 +71,99 @@ async function unidadesTela(el) {
   }
 }
 
+// Usuários: a gestão cadastra, edita, exclui e redefine senhas (função "gerenciar-usuarios").
+// As mesmas regras valem no banco: a gestora não mexe em administradores; ninguém muda o
+// próprio perfil nem se exclui; sempre sobra um administrador ativo.
+const ROTULO_PERFIL = { admin: 'Administrador', gestora: 'Gestora', analista: 'Analista', leitura: 'Leitura' };
+function gerarSenha() {
+  const letras = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz', digitos = '23456789';
+  const r = (n) => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; };
+  let s = ''; for (let i = 0; i < 6; i++) s += letras[r(letras.length)];
+  for (let i = 0; i < 4; i++) s += digitos[r(digitos.length)];
+  return s;
+}
+
 async function usuarios(el) {
-  const ps = await api.perfis();
+  const souAdmin = estado.usuario.perfil === 'admin';
+  const ps = (await api.perfis()).filter((p) => !p.excluido).sort((a, b) => (a.nome || a.email || '').localeCompare(b.nome || b.email || ''));
+  const perfisPermitidos = souAdmin ? ['leitura', 'analista', 'gestora', 'admin'] : ['leitura', 'analista', 'gestora'];
   el.append(h('div', { class: 'cartao' },
-    h('p', { class: 'ajuda' }, 'Novos usuários entram como "leitura". O administrador cria o acesso em Supabase → Authentication → Add user (ou convida por e-mail) e depois ajusta o perfil aqui.'),
-    h('table', { class: 'tabela' }, h('thead', {}, h('tr', {}, ['Nome', 'E-mail', 'Perfil', 'Ativo'].map((t) => h('th', {}, t)))),
-      h('tbody', {}, ps.map((p) => h('tr', {},
-        h('td', {}, h('input', { value: p.nome || '', onchange: (e) => salvar(p, { nome: e.target.value }) })), h('td', {}, p.email || '—'),
-        h('td', {}, h('select', { onchange: (e) => salvar(p, { perfil: e.target.value }) }, ['leitura', 'analista', 'gestora', 'admin'].map((x) => h('option', { value: x, selected: x === p.perfil }, x)))),
-        h('td', {}, h('input', { type: 'checkbox', style: { width: 'auto' }, checked: p.ativo, onchange: (e) => salvar(p, { ativo: e.target.checked }) }))))))));
-  async function salvar(p, campos) { try { await api.salvarPerfil(p.id, campos); aviso('Salvo.', 'ok'); } catch (e) { aviso(e.message, 'erro'); } }
+    h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '12px' } },
+      h('button', { class: 'primario', onclick: novo }, '+ Novo usuário'),
+      h('span', { class: 'ajuda', style: { margin: 0 } }, souAdmin ? 'Nome, perfil e acesso salvam sozinhos ao alterar.' : 'Nome, perfil e acesso salvam sozinhos ao alterar. Administradores só podem ser alterados pelo administrador.')),
+    h('div', { class: 'rolagem' }, h('table', { class: 'tabela' },
+      h('thead', {}, h('tr', {}, ['Nome', 'E-mail', 'Perfil', 'Acesso liberado', 'Ações'].map((t) => h('th', {}, t)))),
+      h('tbody', {}, ps.map((p) => {
+        const proprio = p.id === estado.usuario.id, protegido = !souAdmin && p.perfil === 'admin';
+        const dica = proprio ? 'Você não pode mudar o próprio perfil, o próprio acesso nem se excluir.' : protegido ? 'Só o administrador altera administradores.' : '';
+        return h('tr', {},
+          h('td', {}, h('input', { value: p.nome || '', disabled: protegido, onchange: (e) => salvar(p, { nome: e.target.value.trim() }) })),
+          h('td', {}, p.email || '—', p.ativo ? null : h('div', { class: 'mini', style: { color: 'var(--vermelho)' } }, 'aguardando liberação')),
+          h('td', {}, h('select', { disabled: proprio || protegido, title: dica, onchange: (e) => salvar(p, { perfil: e.target.value }) },
+            (protegido ? ['admin'] : perfisPermitidos).map((x) => h('option', { value: x, selected: x === p.perfil }, ROTULO_PERFIL[x])))),
+          h('td', {}, h('input', { type: 'checkbox', style: { width: 'auto' }, checked: p.ativo, disabled: proprio || protegido, title: dica, onchange: (e) => salvar(p, { ativo: e.target.checked }) })),
+          h('td', { style: { whiteSpace: 'nowrap' } },
+            h('button', { class: 'pequeno', disabled: protegido, title: dica, onclick: () => senha(p) }, 'Senha'), ' ',
+            h('button', { class: 'pequeno perigo', disabled: proprio || protegido, title: dica, onclick: () => excluir(p) }, 'Excluir')));
+      }))))));
+
+  function recarregar() { el.replaceChildren(); usuarios(el); }
+  async function salvar(p, campos) {
+    try { await api.salvarPerfil(p.id, campos); Object.assign(p, campos); aviso('Salvo.', 'ok'); }
+    catch (e) { aviso(e.message, 'erro'); recarregar(); }
+  }
+  const executar = async (acao, dados, sucesso) => {
+    try { await api.gerenciarUsuario(acao, dados); aviso(sucesso, 'ok'); recarregar(); return true; }
+    catch (e) { aviso(e.message, 'erro'); return false; }
+  };
+
+  async function novo() {
+    const nome = h('input', { placeholder: 'Nome como deve aparecer no sistema' });
+    const email = h('input', { type: 'email', placeholder: 'nome@saude.pe.gov.br' });
+    const perfil = h('select', {}, perfisPermitidos.map((x) => h('option', { value: x, selected: x === 'analista' }, ROTULO_PERFIL[x])));
+    const sp = h('input', { value: gerarSenha(), style: { fontFamily: 'monospace' } });
+    const modoSenha = h('input', { type: 'radio', name: 'modo', checked: true, style: { width: 'auto' } });
+    const modoConvite = h('input', { type: 'radio', name: 'modo', style: { width: 'auto' } });
+    const r = await modal({ titulo: 'Novo usuário', corpo: h('div', {},
+      h('div', { class: 'campo' }, h('label', {}, 'Nome'), nome),
+      h('div', { class: 'campo' }, h('label', {}, 'E-mail'), email),
+      h('div', { class: 'campo' }, h('label', {}, 'Perfil'), perfil),
+      h('div', { class: 'campo' }, h('label', {}, 'Primeiro acesso'),
+        h('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', fontWeight: 400 } }, modoSenha, 'Senha provisória (passe à pessoa; ela pode trocar em "Minha senha")'),
+        sp,
+        h('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', fontWeight: 400, marginTop: '8px' } }, modoConvite, 'Convite por e-mail (a pessoa define a senha pelo link)'),
+        h('p', { class: 'ajuda' }, 'O e-mail gratuito do Supabase envia poucas mensagens por hora. Se o convite não chegar, use a senha provisória.'))),
+      botoes: [{ texto: 'Cancelar', valor: null }, { texto: 'Cadastrar', classe: 'primario',
+        valor: () => ({ nome: nome.value.trim(), email: email.value.trim(), perfil: perfil.value, modo: modoConvite.checked ? 'convite' : 'senha', senha: sp.value.trim() }) }] });
+    if (!r) return;
+    const ok = await executar('criar', r, r.modo === 'convite' ? `Convite enviado para ${r.email}.` : `Usuário cadastrado. Senha provisória: ${r.senha}`);
+    if (ok && r.modo === 'senha') await modal({ titulo: 'Anote a senha provisória', corpo: h('div', {},
+      h('p', {}, `E-mail: ${r.email}`), h('p', {}, 'Senha provisória: ', h('b', { style: { fontFamily: 'monospace', fontSize: '16px' } }, r.senha)),
+      h('p', { class: 'ajuda' }, 'Passe a senha pessoalmente ou por canal seguro (não pelo SEI). No primeiro acesso, a pessoa troca em "Minha senha", no topo.')) });
+  }
+
+  async function senha(p) {
+    const sp = h('input', { value: gerarSenha(), style: { fontFamily: 'monospace' } });
+    const r = await modal({ titulo: `Senha de ${p.nome || p.email}`, corpo: h('div', {},
+      h('p', {}, 'Escolha como redefinir:'),
+      h('div', { class: 'campo' }, h('label', {}, 'Nova senha provisória'), sp),
+      h('p', { class: 'ajuda' }, 'Ou envie um link para o e-mail da pessoa, para ela mesma criar a senha.')),
+      botoes: [{ texto: 'Cancelar', valor: null }, { texto: 'Enviar link por e-mail', valor: 'link' }, { texto: 'Definir senha provisória', valor: 'senha', classe: 'primario' }] });
+    if (!r) return;
+    if (r === 'link') return executar('link', { id: p.id }, `Link de redefinição enviado para ${p.email}.`);
+    const nova = sp.value.trim();
+    const ok = await executar('senha', { id: p.id, senha: nova }, 'Senha provisória definida.');
+    if (ok) await modal({ titulo: 'Anote a senha provisória', corpo: h('div', {}, h('p', {}, `E-mail: ${p.email}`),
+      h('p', {}, 'Senha provisória: ', h('b', { style: { fontFamily: 'monospace', fontSize: '16px' } }, nova))) });
+  }
+
+  async function excluir(p) {
+    const ok = await modal({ titulo: `Excluir ${p.nome || p.email}?`, corpo: h('div', {},
+      h('p', {}, 'A pessoa perde o acesso ao sistema na hora e o login dela é apagado.'),
+      h('p', { class: 'ajuda' }, 'O nome continua aparecendo no histórico das PCFs em que ela trabalhou. Para só suspender o acesso por um tempo, desmarque "Acesso liberado" em vez de excluir.')),
+      botoes: [{ texto: 'Cancelar', valor: false }, { texto: 'Excluir', valor: true, classe: 'perigo' }] });
+    if (ok) await executar('excluir', { id: p.id }, 'Usuário excluído.');
+  }
 }
 
 async function regras(el) {

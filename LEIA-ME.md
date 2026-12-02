@@ -16,6 +16,8 @@ com o PDF, aplica as regras de conferência e organiza a análise até o parecer
 | `vendor/` | Bibliotecas usadas no navegador: leitura de Excel (SheetJS), de PDF (pdf.js), OCR (Tesseract) e Supabase. Vão junto com o site, então nada depende de outro endereço. |
 | `supabase/migracoes/001_estrutura.sql` | Cria o banco do GGCCG: tabelas, permissões, auditoria e regras de publicação. |
 | `supabase/migracoes/002_regras.sql` | Carrega o catálogo das 21 regras de conferência. |
+| `supabase/migracoes/003_usuarios.sql` | Gestão de usuários dentro do sistema e proteções de acesso. |
+| `supabase/funcoes/gerenciar-usuarios/index.ts` | Função que cadastra, exclui e redefine a senha de usuários (tela Usuários). |
 | `supabase/funcoes/sincronizar-unidades/index.ts` | Função que traz unidades, OSS e contratos da base única do SEI Monitor. |
 | `supabase/central/vitrine_unidades_ggccg.sql` | Roda no Supabase do **SEI Monitor**: cria a "vitrine" somente leitura da base única. |
 | `ferramentas/` | Scripts para atualizar o plano de contas quando sair um modelo novo da PCF. |
@@ -36,25 +38,23 @@ No topo, "ver como" troca entre os perfis gestora, analista e leitura.
 ### 3.1 Criar o Supabase do GGCCG
 1. Em supabase.com, crie um projeto novo com o e-mail reservado para o GGCCG.
 2. Abra **SQL Editor**, cole e rode `supabase/migracoes/001_estrutura.sql`.
-3. Em seguida, cole e rode `supabase/migracoes/002_regras.sql`.
+3. Em seguida, cole e rode `supabase/migracoes/002_regras.sql` e depois `supabase/migracoes/003_usuarios.sql`.
 
-   Os dois podem ser rodados de novo sem duplicar nada.
+   Os três podem ser rodados de novo sem duplicar nada.
 4. Em **Authentication → Providers → Email**, **desligue "Allow new users to sign up"**.
    Assim, só quem você cadastrar entra.
 
-### 3.2 Criar os usuários
-1. Em **Authentication → Users → Add user**, crie primeiro o **seu** usuário. O primeiro
-   usuário vira administrador automaticamente.
-2. Crie os demais (gestora e analistas). Eles nascem **bloqueados**.
-3. Entre no sistema como administrador. Em **Cadastros e regras → Usuários**, marque cada
-   pessoa como **Ativo** e escolha o perfil:
+### 3.2 Criar o seu usuário (administrador)
+Em **Authentication → Users → Add user → Create new user**, crie **só o seu** usuário (marque
+*Auto Confirm User*). O primeiro usuário vira administrador automaticamente. As demais pessoas são
+cadastradas dentro do sistema (passo 3.5).
 
 | Perfil | O que pode fazer |
 |---|---|
 | leitura | Vê painéis e fichas. |
 | analista | Registra PCF, decide alertas, lança ajustes, escreve o parecer, envia para parecer. |
-| gestora | Tudo do analista, além de: publicar, reabrir, configurar regras e unidades. |
-| admin | Tudo, além de sincronizar unidades com a base única e incluir unidade manualmente. |
+| gestora | Tudo do analista, além de: publicar, reabrir, configurar regras e unidades, gerenciar usuários (menos administradores). |
+| admin | Tudo, além de: gerenciar administradores, sincronizar unidades e incluir unidade manualmente. |
 
 ### 3.3 Ligar o site ao Supabase
 Em **Project Settings → API**, copie a *Project URL* e a chave *anon public*. Cole as duas em
@@ -66,7 +66,18 @@ Publique a pasta inteira (com `vendor/`) no GitHub Pages ou em
 `dgmcg.com.br/sistema-de-gestao/ggccg`. Todos os caminhos são relativos, então funciona em
 qualquer subpasta.
 
-### 3.5 Ligar à base única do SEI Monitor
+### 3.5 Usuários dentro do sistema
+1. No Supabase do GGCCG: **Edge Functions → Deploy a new function → Via editor**, nome
+   `gerenciar-usuarios`, cole `supabase/funcoes/gerenciar-usuarios/index.ts` e publique. Não há segredos.
+2. No sistema, **Cadastros e regras → Usuários → + Novo usuário**: nome, e-mail, perfil e primeiro
+   acesso (senha provisória, recomendada, ou convite por e-mail). Na mesma tela: editar nome e perfil,
+   suspender o acesso, redefinir senha (provisória ou link) e excluir. Cada pessoa troca a própria senha
+   em **Minha senha**, no topo.
+3. Proteções (no banco): a gestora não mexe em administradores; ninguém muda o próprio perfil nem se
+   exclui; sempre sobra um administrador ativo. Usuário excluído perde o login, mas o nome continua
+   no histórico das PCFs.
+
+### 3.6 Ligar à base única do SEI Monitor
 1. No Supabase do **SEI Monitor**, rode `supabase/central/vitrine_unidades_ggccg.sql`.
 2. No mesmo SQL Editor, cadastre a chave do GGCCG. Troque o texto por uma senha longa:
    ```sql

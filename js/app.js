@@ -116,6 +116,7 @@ function montarMoldura() {
       h('span', {}, u.nome || u.email), h('span', { class: 'perfil' }, u.perfil),
       DADOS_LOCAIS ? h('select', { title: 'Perfil para praticar', style: { width: 'auto', padding: '3px 6px' }, onchange: async (e) => { await api.trocarPerfilDemo(e.target.value); location.reload(); } },
         ['gestora', 'analista', 'leitura'].map((p) => h('option', { value: p, selected: p === u.perfil }, `ver como ${p}`))) : null,
+      DADOS_LOCAIS ? null : h('button', { class: 'pequeno', title: 'Trocar a minha senha', onclick: minhaSenha }, 'Minha senha'),
       MODO_TREINO ? h('button', { class: 'pequeno', onclick: zerarTreino }, 'Zerar treinamento') : null,
       MODO_TREINO ? h('button', { class: 'pequeno', onclick: () => alternarTreino(false) }, 'Voltar ao sistema oficial')
         : !MODO_DEMO ? h('button', { class: 'pequeno', title: 'Pratique sem gravar nada no banco oficial', onclick: entrarTreino }, 'Modo treinamento') : null,
@@ -133,6 +134,17 @@ async function entrarTreino() {
     h('p', {}, h('b', {}, 'Nada vai para o sistema oficial.'), ' Os registros ficam só neste navegador. Para voltar, use o botão "Voltar ao sistema oficial" no topo.')),
     botoes: [{ texto: 'Cancelar', valor: false }, { texto: 'Entrar no treinamento', valor: true, classe: 'primario' }] });
   if (ok) alternarTreino(true);
+}
+async function minhaSenha() {
+  const s1 = h('input', { type: 'password', autocomplete: 'new-password' }), s2 = h('input', { type: 'password', autocomplete: 'new-password' });
+  const r = await modal({ titulo: 'Trocar a minha senha', corpo: h('div', {},
+    h('div', { class: 'campo' }, h('label', {}, 'Nova senha (mínimo de 8 caracteres)'), s1),
+    h('div', { class: 'campo' }, h('label', {}, 'Repita a nova senha'), s2)),
+    botoes: [{ texto: 'Cancelar', valor: null }, { texto: 'Salvar', valor: () => [s1.value, s2.value], classe: 'primario' }] });
+  if (!r) return;
+  if (r[0].length < 8) return aviso('Use pelo menos 8 caracteres.', 'erro');
+  if (r[0] !== r[1]) return aviso('As duas senhas não são iguais.', 'erro');
+  try { await api.definirSenha(r[0]); aviso('Senha trocada.', 'ok'); } catch (e) { aviso(e.message, 'erro'); }
 }
 async function zerarTreino() {
   const ok = await modal({ titulo: 'Zerar o treinamento?', corpo: h('p', {}, 'Todos os registros feitos no treinamento, neste navegador, serão apagados. O sistema oficial não é afetado.'),
