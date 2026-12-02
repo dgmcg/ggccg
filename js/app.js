@@ -1,7 +1,8 @@
 // Inicialização, login, moldura e navegação entre telas.
 import { api } from './api.js';
-import { CONFIG, MODO_DEMO } from './config.js';
-import { h, limpar, aviso } from './ui.js';
+import { CONFIG } from './config.js';
+import { MODO_DEMO, MODO_TREINO, DADOS_LOCAIS, alternarTreino } from './modo.js';
+import { h, limpar, aviso, modal } from './ui.js';
 
 const TELAS = {
   painel: () => import('./telas/painel.js'),
@@ -59,7 +60,8 @@ function telaLogin() {
       h('div', { class: 'campo' }, h('label', {}, 'Senha'), senha),
       h('button', { class: 'primario', type: 'submit', style: { width: '100%', justifyContent: 'center' } }, 'Entrar'),
       h('div', { style: { marginTop: '10px', display: 'flex', justifyContent: 'space-between' } },
-        h('a', { href: '#', onclick: (e) => { e.preventDefault(); esqueci(); } }, 'Esqueci a senha')),
+        h('a', { href: '#', onclick: (e) => { e.preventDefault(); esqueci(); } }, 'Esqueci a senha'),
+        h('a', { href: '#', title: 'Pratique o uso do sistema sem gravar nada no banco oficial', onclick: (e) => { e.preventDefault(); alternarTreino(true); } }, 'Entrar no modo treinamento')),
       msg)));
   email.focus();
 }
@@ -112,12 +114,31 @@ function montarMoldura() {
     h('div', { class: 'marca' }, h('div', { class: 'selo' }, 'CG'), h('div', {}, `${CONFIG.SIGLA} · Monitoramento Financeiro`, h('small', {}, 'Contratos de Gestão · SES-PE'))),
     h('div', { class: 'usuario' },
       h('span', {}, u.nome || u.email), h('span', { class: 'perfil' }, u.perfil),
-      MODO_DEMO ? h('select', { title: 'Perfil de demonstração', style: { width: 'auto', padding: '3px 6px' }, onchange: async (e) => { await api.trocarPerfilDemo(e.target.value); location.reload(); } },
+      DADOS_LOCAIS ? h('select', { title: 'Perfil para praticar', style: { width: 'auto', padding: '3px 6px' }, onchange: async (e) => { await api.trocarPerfilDemo(e.target.value); location.reload(); } },
         ['gestora', 'analista', 'leitura'].map((p) => h('option', { value: p, selected: p === u.perfil }, `ver como ${p}`))) : null,
-      h('button', { class: 'pequeno', onclick: async () => { await api.sair(); location.hash = ''; location.reload(); } }, 'Sair')),
+      MODO_TREINO ? h('button', { class: 'pequeno', onclick: zerarTreino }, 'Zerar treinamento') : null,
+      MODO_TREINO ? h('button', { class: 'pequeno', onclick: () => alternarTreino(false) }, 'Voltar ao sistema oficial')
+        : !MODO_DEMO ? h('button', { class: 'pequeno', title: 'Pratique sem gravar nada no banco oficial', onclick: entrarTreino }, 'Modo treinamento') : null,
+      MODO_TREINO ? null : h('button', { class: 'pequeno', onclick: async () => { await api.sair(); location.hash = ''; location.reload(); } }, 'Sair')),
     h('div', { class: 'faixa' }));
+  if (MODO_TREINO) { document.body.classList.add('treino'); topo.classList.add('treino'); }
   if (MODO_DEMO) raiz.append(h('div', { class: 'demo-aviso' }, 'MODO DEMONSTRAÇÃO — os dados ficam só neste navegador. Configure o Supabase em js/config.js para uso real.'));
+  if (MODO_TREINO) raiz.append(h('div', { class: 'demo-aviso treino-aviso' }, 'MODO TREINAMENTO — nada do que você fizer aqui vai para o sistema oficial. Os registros ficam só neste navegador e podem ser apagados a qualquer momento.'));
   raiz.append(topo, h('div', { class: 'casca' }, menuEl, conteudoEl));
+}
+
+async function entrarTreino() {
+  const ok = await modal({ titulo: 'Entrar no modo treinamento?', corpo: h('div', {},
+    h('p', {}, 'No modo treinamento você pratica o fluxo completo — registrar PCF, decidir alertas, lançar ajustes, emitir parecer e publicar — com unidades fictícias.'),
+    h('p', {}, h('b', {}, 'Nada vai para o sistema oficial.'), ' Os registros ficam só neste navegador. Para voltar, use o botão "Voltar ao sistema oficial" no topo.')),
+    botoes: [{ texto: 'Cancelar', valor: false }, { texto: 'Entrar no treinamento', valor: true, classe: 'primario' }] });
+  if (ok) alternarTreino(true);
+}
+async function zerarTreino() {
+  const ok = await modal({ titulo: 'Zerar o treinamento?', corpo: h('p', {}, 'Todos os registros feitos no treinamento, neste navegador, serão apagados. O sistema oficial não é afetado.'),
+    botoes: [{ texto: 'Cancelar', valor: false }, { texto: 'Zerar', valor: true, classe: 'perigo' }] });
+  if (!ok) return;
+  await api.apagarDemo(); location.hash = '#/painel'; location.reload();
 }
 
 async function rotear() {

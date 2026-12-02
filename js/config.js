@@ -10,4 +10,3 @@ export const CONFIG = {
   NOME_SISTEMA: 'Monitoramento Financeiro dos Contratos de Gestão',
   SIGLA: 'GGCCG',
 };
-export const MODO_DEMO = !CONFIG.SUPABASE_URL;

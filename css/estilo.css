@@ -29,6 +29,13 @@ h1 { font-size: 1.35rem; } h2 { font-size: 1.1rem; } h3 { font-size: .98rem; }
 .topo button { background: transparent; border: 1px solid rgba(255, 255, 255, .5); color: #fff; }
 .topo button:hover { background: rgba(255, 255, 255, .12); }
 .demo-aviso { background: var(--amarelo); color: #3a2c00; text-align: center; font-size: 12.5px; padding: 4px; }
+/* Modo treinamento: topo inteiro amarelo, para nunca ser confundido com o sistema oficial */
+.topo.treino { background: var(--amarelo); color: #2b2100; }
+.topo.treino .marca .selo { background: #2b2100; color: var(--amarelo); }
+.topo.treino .usuario .perfil { background: rgba(0, 0, 0, .12); }
+.topo.treino button { border-color: rgba(0, 0, 0, .45); color: #2b2100; }
+.topo.treino button:hover { background: rgba(0, 0, 0, .08); }
+.treino-aviso { background: #2b2100; color: var(--amarelo); font-weight: 600; }
 
 .casca { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 56px); }
 .menu { background: #fff; border-right: 1px solid var(--linha); padding: 14px 10px; position: sticky; top: 56px; height: calc(100vh - 56px); overflow: auto; }

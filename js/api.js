@@ -1,6 +1,7 @@
 // Camada de dados. Fala com o Supabase do GGCCG ou, sem configuração, com o
 // MODO DEMONSTRAÇÃO (dados guardados só neste navegador).
-import { CONFIG, MODO_DEMO } from './config.js';
+import { CONFIG } from './config.js';
+import { MODO_TREINO, DADOS_LOCAIS } from './modo.js';
 import { CATALOGO, situacaoGeral } from './nucleo/regras.js';
 
 const anoDe = (c) => Number(String(c).slice(0, 4));
@@ -63,12 +64,12 @@ function apiSupabase() {
         sb.from('eventos').select('*, perfis(nome)').eq('pcf_id', id).order('em', { ascending: false }).then(ok),
         sb.from('vw_resultados').select('*').eq('pcf_id', id).maybeSingle().then(ok),
         sb.from('unidades').select('*').eq('codigo', pcf.unidade_codigo).single().then(ok),
-        sb.from('pcfs').select('id, versao, status, criado_em').eq('unidade_codigo', pcf.unidade_codigo).eq('competencia', pcf.competencia).order('versao').then(ok),
+        sb.from('pcfs').select('id, versao, status, criado_em').eq('unidade_codigo', pcf.unidade_codigo).eq('competencia', pcf.competencia).neq('status', 'excluida').order('versao').then(ok),
       ]);
       return { pcf, valores: Object.fromEntries(valores.map((v) => [v.chave, v])), alertas, ajustes, eventos: eventos.map((e) => ({ ...e, por_nome: e.perfis?.nome })), resultado, unidade, versoes };
     },
     async historico(codigo, antesDe, n = 12) {
-      const pcfs = ok(await sb.from('pcfs').select('id, competencia, status').eq('unidade_codigo', codigo).neq('status', 'substituida')
+      const pcfs = ok(await sb.from('pcfs').select('id, competencia, status').eq('unidade_codigo', codigo).not('status', 'in', '(substituida,excluida)')
         .lt('competencia', compData(antesDe)).order('competencia', { ascending: false }).limit(n));
       if (!pcfs.length) return [];
       const vals = ok(await sb.from('pcf_valores').select('pcf_id, chave, valor').in('pcf_id', pcfs.map((p) => p.id)));
@@ -76,7 +77,7 @@ function apiSupabase() {
     },
     async procurarHash(hash) {
       if (!hash) return [];
-      return ok(await sb.from('pcfs').select('id, unidade_codigo, competencia, versao, excel_hash, pdf_hash').or(`excel_hash.eq.${hash},pdf_hash.eq.${hash}`));
+      return ok(await sb.from('pcfs').select('id, unidade_codigo, competencia, versao, excel_hash, pdf_hash').or(`excel_hash.eq.${hash},pdf_hash.eq.${hash}`).neq('status', 'excluida'));
     },
     async registrarPcf({ pcf, valores, alertas }) {
       const nova = ok(await sb.from('pcfs').insert({ ...pcf, competencia: compData(pcf.competencia), situacao_alertas: situacaoGeral(alertas) }).select('id').single());
@@ -97,6 +98,14 @@ function apiSupabase() {
     async desativarAjuste(id) { return ok(await sb.from('ajustes').update({ ativo: false }).eq('id', id)); },
     async mudarStatus(id, status) { return ok(await sb.from('pcfs').update({ status }).eq('id', id)); },
     async atualizarPcf(id, campos) { return ok(await sb.from('pcfs').update(campos).eq('id', id)); },
+    // Uso real: a exclusão guarda o registro, com motivo, autor e data (só a gestão consulta).
+    async excluirPcf(id, motivo, justificativa) {
+      return ok(await sb.from('pcfs').update({ status: 'excluida', exclusao_motivo: motivo, exclusao_justificativa: justificativa }).eq('id', id));
+    },
+    async excluidos() {
+      return ok(await sb.from('pcfs').select('id, unidade_codigo, competencia, versao, excel_nome, pdf_nome, exclusao_motivo, exclusao_justificativa, excluido_por, excluido_em')
+        .eq('status', 'excluida').order('excluido_em', { ascending: false }));
+    },
     async registrarEvento(pcfId, tipo, descricao) { return ok(await sb.from('eventos').insert({ pcf_id: pcfId, tipo, descricao })); },
   };
 }
@@ -111,11 +120,12 @@ function traduzirErro(m) {
 
 // ============================================================ DEMONSTRAÇÃO
 function apiDemo() {
-  const CHAVE = 'ggccg-demo-v1';
+  const CHAVE = MODO_TREINO ? 'ggccg-treino-v1' : 'ggccg-demo-v1';
+  const NOME = MODO_TREINO ? 'Usuário de treinamento' : 'Usuário de demonstração';
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
   const semente = () => ({
-    usuario: { id: 'demo-gestora', nome: 'Usuário de demonstração', email: 'demo@ggccg', perfil: 'gestora', ativo: true },
-    perfis: [{ id: 'demo-gestora', nome: 'Usuário de demonstração', email: 'demo@ggccg', perfil: 'gestora', ativo: true }],
+    usuario: { id: 'demo-gestora', nome: NOME, email: 'demo@ggccg', perfil: 'gestora', ativo: true },
+    perfis: [{ id: 'demo-gestora', nome: NOME, email: 'demo@ggccg', perfil: 'gestora', ativo: true }],
     unidades: [
       { codigo: 'un_demo_hma', nome: 'Hospital Miguel Arraes', sigla: 'HMA', tipo: 'Hospital', porte: 'Grande porte', oss_sigla: 'FGH', oss_nome: 'Fundação Gestão Hospitalar Martiniano Fernandes', contrato_numero: '023/2022', ativo: true, origem: 'manual' },
       { codigo: 'un_demo_curado', nome: 'UPA Curado', sigla: 'UPA Curado', tipo: 'UPA', porte: 'Porte III', oss_sigla: 'HTRI', oss_nome: 'Hospital do Tricentenário', contrato_numero: '004/2022', ativo: true, origem: 'manual' },
@@ -165,7 +175,7 @@ function apiDemo() {
     },
     async salvarConfigUnidade(codigo, campos) { db.config[codigo] = { ...(db.config[codigo] || {}), ...campos }; salvar(); },
     async incluirUnidadeManual(u) { if (db.unidades.some((x) => x.codigo === u.codigo)) throw new Error('Já existe unidade com este código.'); db.unidades.push({ ...u, ativo: true, origem: 'manual' }); salvar(); },
-    async sincronizarUnidades() { throw new Error('No modo demonstração não há base única para sincronizar.'); },
+    async sincronizarUnidades() { throw new Error(MODO_TREINO ? 'No modo treinamento as unidades são fictícias: não há sincronização.' : 'No modo demonstração não há base única para sincronizar.'); },
     async perfis() { return db.perfis; },
     async salvarPerfil(id, campos) { Object.assign(db.perfis.find((p) => p.id === id), campos); if (id === db.usuario.id) Object.assign(db.usuario, campos); salvar(); },
     async regras() { return db.regras; },
@@ -207,9 +217,9 @@ function apiDemo() {
       if (!['admin', 'gestora', 'analista'].includes(db.usuario.perfil)) throw new Error('O seu perfil não tem permissão para esta ação.');
       const competencia = compData(pcf.competencia);
       const anteriores = db.pcfs.filter((p) => p.unidade_codigo === pcf.unidade_codigo && p.competencia === competencia);
-      anteriores.forEach((p) => { if (p.status !== 'substituida') { ev(p.id, 'status', `${p.status} → substituida`); p.status = 'substituida'; } });
+      anteriores.forEach((p) => { if (p.status !== 'substituida') { ev(p.id, 'status', `${p.status} → substituida`); p.status_antes_substituicao = p.status; p.status = 'substituida'; } });
       const id = uid();
-      db.pcfs.push({ ...pcf, id, competencia, versao: anteriores.length + 1, status: 'em_analise', situacao_alertas: situacaoGeral(alertas), criado_por: db.usuario.id, criado_em: new Date().toISOString() });
+      db.pcfs.push({ ...pcf, id, competencia, versao: Math.max(0, ...anteriores.map((p) => p.versao)) + 1, status: 'em_analise', situacao_alertas: situacaoGeral(alertas), criado_por: db.usuario.id, criado_em: new Date().toISOString() });
       valores.forEach((v) => db.valores.push({ ...v, pcf_id: id }));
       alertas.forEach((a) => db.alertas.push({ id: uid(), status: 'aberto', criado_em: new Date().toISOString(), ...a, pcf_id: id }));
       ev(id, 'registro', `PCF registrada (${alertas.length} alerta(s))`);
@@ -248,8 +258,22 @@ function apiDemo() {
       ev(id, 'status', `${p.status} → ${status}`); p.status = status; salvar();
     },
     async atualizarPcf(id, campos) { Object.assign(db.pcfs.find((x) => x.id === id), campos); salvar(); },
+    // Treinamento e demonstração: a exclusão apaga de vez (não há nada oficial a preservar).
+    async excluirPcf(id) {
+      const p = db.pcfs.find((x) => x.id === id);
+      if (!p) throw new Error('PCF não encontrada.');
+      if (!['em_analise', 'pendencia_oss', 'parecer'].includes(p.status)) throw new Error('Só é possível excluir PCF em análise, em pendência com a OSS ou em parecer. PCF publicada precisa ser reaberta pela gestora antes.');
+      if (!['admin', 'gestora', 'analista'].includes(db.usuario.perfil)) throw new Error('O seu perfil não pode excluir registros.');
+      if (p.status === 'parecer' && !gestao()) throw new Error('Na fase de parecer, só a gestora ou o administrador excluem o registro.');
+      db.pcfs = db.pcfs.filter((x) => x.id !== id);
+      for (const t of ['valores', 'alertas', 'ajustes', 'eventos']) db[t] = db[t].filter((x) => x.pcf_id !== id);
+      const ant = db.pcfs.filter((x) => x.unidade_codigo === p.unidade_codigo && x.competencia === p.competencia && x.status === 'substituida').sort((a, b) => b.versao - a.versao)[0];
+      if (ant) { ant.status = ant.status_antes_substituicao || 'em_analise'; delete ant.status_antes_substituicao; ev(ant.id, 'status', `Versão restaurada: a versão ${p.versao} foi apagada.`); }
+      salvar();
+    },
+    async excluidos() { return []; },
     async registrarEvento(pcfId, tipo, descricao) { ev(pcfId, tipo, descricao); salvar(); },
   };
 }
 
-export const api = MODO_DEMO ? apiDemo() : apiSupabase();
+export const api = DADOS_LOCAIS ? apiDemo() : apiSupabase();

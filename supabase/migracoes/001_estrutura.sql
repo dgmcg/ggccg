@@ -6,6 +6,8 @@
 -- Regras de ouro:
 --   * a unidade é identificada pelo CÓDIGO da base única do SEI Monitor (ex.: un_001);
 --   * a PCF nunca é apagada: uma nova versão substitui a anterior, que fica no histórico;
+--   * registro feito por engano (upload errado) é EXCLUÍDO com motivo: some das telas,
+--     mas fica guardado com quem, quando e por quê (consulta só da gestão);
 --   * todo ajuste da análise é formal (tipo, valor, justificativa, SEI, autor);
 --   * toda alteração relevante fica na trilha de auditoria (quem, quando, antes e depois).
 -- ============================================================================
@@ -106,7 +108,8 @@ create table if not exists pcfs (
   competencia date not null check (extract(day from competencia) = 1),
   versao int not null default 1,
   status text not null default 'em_analise'
-    check (status in ('em_analise', 'pendencia_oss', 'parecer', 'publicada', 'substituida')),
+    check (status in ('em_analise', 'pendencia_oss', 'parecer', 'publicada', 'substituida', 'excluida')),
+  status_antes_substituicao text,    -- para restaurar a versão anterior se a nova for excluída
   situacao_alertas text check (situacao_alertas in ('ok', 'atencao', 'bloqueante')),
   data_entrega date,                 -- data em que a OSS anexou no SIPEF
   data_conferencia_sipef date,       -- data em que o analista conferiu a validade no SIPEF
@@ -123,10 +126,16 @@ create table if not exists pcfs (
   criado_em timestamptz not null default now(),
   publicado_por uuid references perfis(id),
   publicado_em timestamptz,
-  unique (unidade_codigo, competencia, versao)
+  -- exclusão por engano (upload errado): o registro some das telas, mas fica guardado
+  exclusao_motivo text,
+  exclusao_justificativa text,
+  excluido_por uuid references perfis(id),
+  excluido_em timestamptz,
+  unique (unidade_codigo, competencia, versao),
+  check (status <> 'excluida' or (exclusao_motivo is not null and length(trim(coalesce(exclusao_justificativa, ''))) >= 10))
 );
 -- Só uma versão "valendo" por unidade e competência.
-create unique index if not exists pcfs_vigente on pcfs (unidade_codigo, competencia) where status <> 'substituida';
+create unique index if not exists pcfs_vigente on pcfs (unidade_codigo, competencia) where status not in ('substituida', 'excluida');
 create index if not exists pcfs_comp on pcfs (competencia);
 
 create table if not exists pcf_valores (
@@ -223,7 +232,33 @@ end $$;
 create or replace function validar_status_pcf() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
+  if old.status = 'excluida' then
+    raise exception 'Este registro foi excluído e não pode mais ser alterado.';
+  end if;
+  -- Restauração automática da versão anterior quando a nova é excluída (ver restaurar_versao_anterior).
+  if old.status = 'substituida' and current_setting('ggccg.restaurando', true) = 'sim' then
+    return new;
+  end if;
   if new.status is distinct from old.status then
+    if new.status = 'excluida' then
+      if old.status not in ('em_analise', 'pendencia_oss', 'parecer') then
+        raise exception 'Só é possível excluir PCF em análise, em pendência com a OSS ou em parecer. PCF publicada precisa ser reaberta pela gestora antes.';
+      end if;
+      if not pode_analisar() then raise exception 'O seu perfil não pode excluir registros.'; end if;
+      if old.status = 'parecer' and not eh_gestao() then
+        raise exception 'Na fase de parecer, só a gestora ou o administrador excluem o registro.';
+      end if;
+      if not eh_gestao() and old.criado_por is distinct from auth.uid() then
+        raise exception 'Só quem registrou a PCF (ou a gestão) pode excluí-la.';
+      end if;
+      if new.exclusao_motivo is null or length(trim(coalesce(new.exclusao_justificativa, ''))) < 10 then
+        raise exception 'Informe o motivo e a justificativa da exclusão (mínimo de 10 caracteres).';
+      end if;
+      new.excluido_por := auth.uid(); new.excluido_em := now();
+      insert into eventos (pcf_id, tipo, descricao)
+        values (new.id, 'exclusao', 'Registro excluído (' || new.exclusao_motivo || '): ' || left(new.exclusao_justificativa, 300));
+      return new;
+    end if;
     if new.status = 'publicada' then
       if not eh_gestao() then raise exception 'Só a gestora ou o administrador publicam a PCF.'; end if;
       if exists (select 1 from alertas a where a.pcf_id = new.id and a.gravidade = 'bloqueante' and a.status <> 'descartado') then
@@ -241,6 +276,28 @@ end $$;
 drop trigger if exists tg_status_pcf on pcfs;
 create trigger tg_status_pcf before update on pcfs for each row execute function validar_status_pcf();
 
+-- Exclusão de uma versão: a versão anterior (se houver) volta a valer, com o status que tinha.
+create or replace function restaurar_versao_anterior() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare ant uuid;
+begin
+  if new.status = 'excluida' and old.status is distinct from 'excluida' then
+    select id into ant from pcfs
+      where unidade_codigo = new.unidade_codigo and competencia = new.competencia and status = 'substituida'
+      order by versao desc limit 1;
+    if ant is not null then
+      perform set_config('ggccg.restaurando', 'sim', true);
+      update pcfs set status = coalesce(status_antes_substituicao, 'em_analise'), status_antes_substituicao = null where id = ant;
+      perform set_config('ggccg.restaurando', '', true);
+      insert into eventos (pcf_id, tipo, descricao)
+        values (ant, 'status', 'Versão restaurada: a versão ' || new.versao || ' foi excluída por engano de registro.');
+    end if;
+  end if;
+  return null;
+end $$;
+drop trigger if exists tg_restaurar_versao on pcfs;
+create trigger tg_restaurar_versao after update on pcfs for each row execute function restaurar_versao_anterior();
+
 -- Nova versão: a anterior passa a "substituida" automaticamente.
 create or replace function registrar_nova_versao() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -248,7 +305,8 @@ declare v int;
 begin
   select coalesce(max(versao), 0) + 1 into v from pcfs where unidade_codigo = new.unidade_codigo and competencia = new.competencia;
   new.versao := v;
-  update pcfs set status = 'substituida' where unidade_codigo = new.unidade_codigo and competencia = new.competencia and status <> 'substituida';
+  update pcfs set status_antes_substituicao = status, status = 'substituida'
+    where unidade_codigo = new.unidade_codigo and competencia = new.competencia and status not in ('substituida', 'excluida');
   return new;
 end $$;
 drop trigger if exists tg_nova_versao on pcfs;
@@ -260,8 +318,8 @@ language plpgsql security definer set search_path = public as $$
 declare st text;
 begin
   select status into st from pcfs where id = coalesce(new.pcf_id, old.pcf_id);
-  if st in ('publicada', 'substituida') and tg_table_name = 'ajustes' then
-    raise exception 'Esta PCF já foi publicada ou substituída: os ajustes não podem mais ser alterados.';
+  if st in ('publicada', 'substituida', 'excluida') and tg_table_name = 'ajustes' then
+    raise exception 'Esta PCF já foi publicada, substituída ou excluída: os ajustes não podem mais ser alterados.';
   end if;
   return coalesce(new, old);
 end $$;
@@ -320,7 +378,7 @@ select p.id as pcf_id, p.unidade_codigo, p.competencia, p.versao, p.status, p.si
   (v.receita + coalesce(a.ajuste_receita, 0)) - (v.despesa_apos - coalesce(a.despesas_nao_acatadas, 0)) as resultado_apurado,
   case when v.repasses > 0 then v.despesa_apos / v.repasses end as execucao_financeira
 from pcfs p join v on v.pcf_id = p.id left join a on a.pcf_id = p.id
-where p.status <> 'substituida';
+where p.status not in ('substituida', 'excluida');
 
 -- Painel: uma linha por PCF vigente, com contagem de alertas que ainda pedem atenção.
 create or replace view vw_painel with (security_invoker = true) as
@@ -336,7 +394,7 @@ join unidades u on u.codigo = p.unidade_codigo
 left join perfis pf on pf.id = p.analista_id
 left join alertas al on al.pcf_id = p.id
 left join vw_resultados r on r.pcf_id = p.id
-where p.status <> 'substituida'
+where p.status not in ('substituida', 'excluida')
 group by p.id, u.codigo, pf.nome, r.resultado_antes, r.resultado_apos, r.resultado_apurado, r.execucao_financeira;
 
 -- ---------------------------------------------------------------- RLS (quem pode o quê)

@@ -1,7 +1,8 @@
 // Ficha da PCF: resumo, alertas, demonstrativo, saldos, ajustes, parecer e histórico.
 import { api } from '../api.js';
-import { h, aviso, modal, etiquetaStatus, etiquetaGravidade, dinheiro, pct, competenciaTexto, dataBr, dataHoraBr, ROTULO_AJUSTE, ROTULO_STATUS } from '../ui.js';
-import { ehGestao, podeAnalisar, ir } from '../app.js';
+import { h, aviso, modal, etiquetaStatus, etiquetaGravidade, dinheiro, pct, competenciaTexto, dataBr, dataHoraBr, ROTULO_AJUSTE, ROTULO_STATUS, ROTULO_EXCLUSAO } from '../ui.js';
+import { ehGestao, podeAnalisar, ir, estado } from '../app.js';
+import { DADOS_LOCAIS } from '../modo.js';
 import { ITENS } from '../nucleo/plano-contas.js';
 import { brl } from '../nucleo/util.js';
 
@@ -11,7 +12,7 @@ export async function render(el, [id, abaInicial]) {
   const d = await api.pcf(id);
   const { pcf, unidade, resultado: r } = d;
   const valor = (k) => { const v = d.valores[k]; return v && v.valor !== null && v.valor !== undefined ? Number(v.valor) : null; };
-  const aberta = !['publicada', 'substituida'].includes(pcf.status);
+  const aberta = !['publicada', 'substituida', 'excluida'].includes(pcf.status);
   const recarregar = (aba) => { location.hash = `#/pcf/${id}/${aba || abaAtual}`; if (location.hash === `#/pcf/${id}/${aba || abaAtual}`) window.dispatchEvent(new HashChangeEvent('hashchange')); };
 
   // ---------------- cabeçalho e ações
@@ -20,13 +21,42 @@ export async function render(el, [id, abaInicial]) {
     if (pergunta && !(await modal({ titulo: 'Confirmar', corpo: h('p', {}, pergunta), botoes: [{ texto: 'Cancelar', valor: false }, { texto: 'Confirmar', valor: true, classe: 'primario' }] }))) return;
     try { await api.mudarStatus(id, status); aviso(`Situação alterada para "${ROTULO_STATUS[status]}".`, 'ok'); recarregar(); } catch (e) { aviso(e.message, 'erro'); }
   };
-  if (podeAnalisar() && pcf.status !== 'substituida') {
+  if (podeAnalisar() && !['substituida', 'excluida'].includes(pcf.status)) {
     if (pcf.status === 'em_analise') acoes.append(h('button', { onclick: () => mudar('pendencia_oss', 'Registrar que a PCF está com pendência junto à OSS (aguardando correção ou nova versão)?') }, 'Pendência com a OSS'), h('button', { onclick: () => mudar('parecer', 'Concluir a análise e enviar para parecer?') }, 'Enviar para parecer'));
     if (pcf.status === 'pendencia_oss') acoes.append(h('button', { onclick: () => mudar('em_analise') }, 'Voltar para análise'));
     if (pcf.status === 'parecer') acoes.append(h('button', { onclick: () => mudar('em_analise') }, 'Voltar para análise'));
     if (pcf.status === 'parecer' && ehGestao()) acoes.append(h('button', { class: 'sucesso', onclick: () => mudar('publicada', 'Publicar a PCF? Os números passam a valer nos painéis e os ajustes ficam travados.') }, 'Publicar'));
     if (pcf.status === 'publicada' && ehGestao()) acoes.append(h('button', { onclick: () => mudar('em_analise', 'Reabrir a PCF publicada para nova análise?') }, 'Reabrir'));
     acoes.append(h('button', { onclick: () => ir(`/nova/${pcf.unidade_codigo}/${String(pcf.competencia).slice(0, 7)}`) }, 'Nova versão'));
+    // Exclusão por engano de registro (upload errado). Mesmas regras do banco.
+    const podeExcluir = ['em_analise', 'pendencia_oss', 'parecer'].includes(pcf.status)
+      && (ehGestao() || (pcf.status !== 'parecer' && (DADOS_LOCAIS || pcf.criado_por === estado.usuario.id)));
+    if (podeExcluir) acoes.append(h('button', { class: 'perigo', onclick: excluir }, 'Excluir registro'));
+  }
+  async function excluir() {
+    const outra = d.versoes.filter((v) => v.id !== id && v.status === 'substituida').sort((a, b) => b.versao - a.versao)[0];
+    const efeito = outra ? `A versão ${outra.versao} volta a valer automaticamente.` : 'Não há outra versão desta competência; a unidade fica sem PCF registrada neste mês.';
+    if (DADOS_LOCAIS) {
+      const ok = await modal({ titulo: 'Apagar este registro?', corpo: h('div', {},
+        h('p', {}, `PCF de ${competenciaTexto(pcf.competencia)}, versão ${pcf.versao}, de ${unidade.nome}. ${efeito}`),
+        h('p', {}, 'No treinamento o registro é apagado de vez.')),
+        botoes: [{ texto: 'Cancelar', valor: false }, { texto: 'Apagar', valor: true, classe: 'perigo' }] });
+      if (!ok) return;
+      try { await api.excluirPcf(id); aviso('Registro apagado.', 'ok'); ir(`/unidade/${pcf.unidade_codigo}`); } catch (e) { aviso(e.message, 'erro'); }
+      return;
+    }
+    const motivo = h('select', {}, h('option', { value: '' }, 'Escolha o motivo…'), Object.entries(ROTULO_EXCLUSAO).map(([k, t]) => h('option', { value: k }, t)));
+    const just = h('textarea', { rows: 3, placeholder: 'Explique o que aconteceu (ex.: anexei a PCF do HMV no lugar da do HMA).' });
+    const msg = h('div', { class: 'ajuda', style: { color: 'var(--vermelho)' } });
+    const ok = await modal({ titulo: 'Excluir este registro?', corpo: h('div', {},
+      h('p', {}, `PCF de ${competenciaTexto(pcf.competencia)}, versão ${pcf.versao}, de ${unidade.nome}. ${efeito}`),
+      h('p', { class: 'ajuda' }, 'Use só para registro feito por engano. O registro deixa de aparecer nas telas, mas fica guardado com o seu nome, a data e o motivo, para consulta da gestão.'),
+      h('div', { class: 'campo' }, h('label', {}, 'Motivo'), motivo),
+      h('div', { class: 'campo' }, h('label', {}, 'Justificativa (obrigatória)'), just), msg),
+      botoes: [{ texto: 'Cancelar', valor: false }, { texto: 'Excluir registro', valor: () => ({ motivo: motivo.value, justificativa: just.value.trim() }), classe: 'perigo' }] });
+    if (!ok) return;
+    if (!ok.motivo || ok.justificativa.length < 10) { aviso('Escolha o motivo e escreva a justificativa (mínimo de 10 caracteres).', 'erro'); return; }
+    try { await api.excluirPcf(id, ok.motivo, ok.justificativa); aviso('Registro excluído. Ele fica guardado para consulta da gestão.', 'ok'); ir(`/unidade/${pcf.unidade_codigo}`); } catch (e) { aviso(e.message, 'erro'); }
   }
   const versoes = d.versoes.length > 1 ? h('span', { class: 'mini' }, ' · versões: ', d.versoes.map((v) => h('a', { href: `#/pcf/${v.id}`, style: { marginRight: '6px', fontWeight: v.id === id ? 700 : 400 } }, `v${v.versao}`))) : null;
   el.append(h('div', { class: 'cabecalho-tela' },
@@ -35,6 +65,9 @@ export async function render(el, [id, abaInicial]) {
       h('h1', {}, `PCF de ${competenciaTexto(pcf.competencia)}`, ' ', h('span', { class: 'mini' }, `v${pcf.versao}`)),
       h('p', { class: 'sub' }, etiquetaStatus(pcf.status), ' ', pcf.situacao_alertas ? etiquetaGravidade(pcf.situacao_alertas) : null, versoes)),
     acoes));
+  if (pcf.status === 'excluida') el.append(h('div', { class: 'cartao', style: { borderLeft: '4px solid var(--vermelho)' } },
+    h('b', {}, 'Registro excluído por engano de registro. '), `Motivo: ${ROTULO_EXCLUSAO[pcf.exclusao_motivo] || pcf.exclusao_motivo}. `,
+    `Justificativa: ${(pcf.exclusao_justificativa || '—').replace(/[.\s]+$/, '')}. Em ${dataHoraBr(pcf.excluido_em)}. Ele não aparece nas telas e não entra nos cálculos; fica só para consulta.`));
   if (pcf.status === 'substituida') el.append(h('div', { class: 'cartao', style: { borderLeft: '4px solid var(--amarelo)' } }, 'Esta versão foi substituída por uma versão mais nova. Ela fica guardada só para consulta.'));
 
   // ---------------- abas

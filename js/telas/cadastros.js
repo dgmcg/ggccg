@@ -1,17 +1,36 @@
 // Cadastros e regras (gestão): unidades monitoradas, usuários e regras.
 import { api } from '../api.js';
-import { h, aviso, modal, ROTULO_GRAVIDADE } from '../ui.js';
+import { h, aviso, modal, ROTULO_GRAVIDADE, ROTULO_EXCLUSAO, competenciaTexto, dataHoraBr } from '../ui.js';
+import { DADOS_LOCAIS } from '../modo.js';
 import { estado, ehGestao } from '../app.js';
 
 export async function render(el, [aba = 'unidades']) {
   if (!ehGestao()) { el.append(h('div', { class: 'cartao' }, 'Somente a gestora e o administrador acessam esta tela.')); return; }
-  const abas = [['unidades', 'Unidades'], ['usuarios', 'Usuários'], ['regras', 'Regras']];
+  const abas = [['unidades', 'Unidades'], ['usuarios', 'Usuários'], ['regras', 'Regras'], ...(DADOS_LOCAIS ? [] : [['excluidos', 'Registros excluídos']])];
   el.append(h('div', { class: 'cabecalho-tela' }, h('div', {}, h('h1', {}, 'Cadastros e regras'), h('p', { class: 'sub' }, 'Unidades monitoradas, perfis de acesso e regras de conferência'))),
     h('div', { class: 'abas' }, abas.map(([k, t]) => h('button', { class: k === aba ? 'ativa' : '', onclick: () => { location.hash = `#/cadastros/${k}`; } }, t))));
   const corpo = h('div'); el.append(corpo);
   if (aba === 'usuarios') return usuarios(corpo);
   if (aba === 'regras') return regras(corpo);
+  if (aba === 'excluidos' && !DADOS_LOCAIS) return excluidos(corpo);
   return unidadesTela(corpo);
+}
+
+// Registros excluídos por engano (upload errado): somem das telas, mas ficam aqui para a gestão.
+async function excluidos(el) {
+  const [lista, us, ps] = await Promise.all([api.excluidos(), api.unidades({ todas: true }), api.perfis()]);
+  const nomeU = new Map(us.map((u) => [u.codigo, u.nome])), nomeP = new Map(ps.map((p) => [p.id, p.nome || p.email]));
+  el.append(h('div', { class: 'cartao' },
+    h('p', { class: 'ajuda' }, 'PCFs excluídas por engano de registro. Não aparecem no painel, na fila nem nos cálculos, e não podem ser alteradas. Ficam aqui com quem excluiu, quando e por quê.'),
+    lista.length === 0 ? h('div', { class: 'vazio' }, 'Nenhum registro excluído.') :
+      h('div', { class: 'rolagem' }, h('table', { class: 'tabela' },
+        h('thead', {}, h('tr', {}, ['Excluído em', 'Unidade', 'Competência', 'Versão', 'Arquivos', 'Motivo', 'Justificativa', 'Excluído por'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, lista.map((x) => h('tr', {},
+          h('td', {}, dataHoraBr(x.excluido_em)), h('td', {}, nomeU.get(x.unidade_codigo) || x.unidade_codigo),
+          h('td', {}, h('a', { href: `#/pcf/${x.id}` }, competenciaTexto(x.competencia))), h('td', {}, `v${x.versao}`),
+          h('td', { class: 'mini' }, [x.excel_nome, x.pdf_nome].filter(Boolean).join(' · ') || '—'),
+          h('td', {}, ROTULO_EXCLUSAO[x.exclusao_motivo] || x.exclusao_motivo), h('td', {}, x.exclusao_justificativa),
+          h('td', {}, nomeP.get(x.excluido_por) || '—'))))))));
 }
 
 async function unidadesTela(el) {

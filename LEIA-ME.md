@@ -108,6 +108,16 @@ código** da base única (ex.: `un_001`) para a sincronização reconhecer a uni
    houver alerta **bloqueante** que não tenha sido descartado. Depois de publicada, os ajustes ficam travados.
 6. **Nova versão**: se a OSS reenviar a PCF, registre de novo. A versão anterior fica guardada
    como "substituída".
+7. **Excluir registro** (só para registro feito por engano: arquivo de outra unidade, competência
+   errada, duplicidade): exige motivo e justificativa. O registro some das telas e dos cálculos,
+   mas fica guardado em **Cadastros e regras → Registros excluídos**, com quem excluiu e quando.
+   Se ele tinha substituído uma versão anterior, a anterior volta a valer. Quem exclui: o analista
+   que registrou (em análise ou em pendência) ou a gestão (até a fase de parecer). PCF publicada
+   não se exclui: a gestora reabre antes.
+
+**Modo treinamento:** botão **Modo treinamento** no topo (ou link na tela de login). O topo fica
+amarelo e tudo é gravado só no navegador, com unidades fictícias; nada chega ao banco oficial.
+Lá a exclusão apaga de vez. **Zerar treinamento** recomeça do zero; **Voltar ao sistema oficial** sai.
 
 **Resultado oficial:** depois das provisões, como teste (decisão de 30/11/2026). O resultado
 antes das provisões aparece como visão de caixa.
@@ -163,7 +173,11 @@ A gestora liga, desliga e muda a gravidade em **Cadastros e regras → Regras**.
 - **Fase 3:** rede inteira (47 unidades, núcleos e emendas) e migração do histórico de 2026.
 - **Fase 4:** custeio sazonal, novos indicadores, integração com o SIPEF.
 
-## 8. Quando sair um modelo novo da PCF
+## 8. Atualizar o site depois de configurado
+Ao subir uma versão nova dos arquivos para o GitHub, **não suba `js/config.js`**: ele está vazio no
+pacote e apagaria o endereço e a chave do Supabase (o sistema voltaria ao modo demonstração).
+
+## 9. Quando sair um modelo novo da PCF
 Rode `ferramentas/gera_plano.py <pcf_modelo_novo.xlsx> js/nucleo/plano-contas.js` (Python 3 com
 openpyxl). Depois, ajuste no script as linhas fixas que mudaram de lugar. O leitor procura pelo
 **rótulo e pelo código**, então inclusões ou exclusões simples de linhas não quebram a leitura.

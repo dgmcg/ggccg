@@ -47,7 +47,11 @@ export function modal({ titulo, corpo, botoes = [{ texto: 'Fechar', valor: null 
 }
 
 export const ROTULO_STATUS = {
-  em_analise: 'Em análise', pendencia_oss: 'Pendência com a OSS', parecer: 'Em parecer', publicada: 'Publicada', substituida: 'Substituída',
+  em_analise: 'Em análise', pendencia_oss: 'Pendência com a OSS', parecer: 'Em parecer', publicada: 'Publicada', substituida: 'Substituída', excluida: 'Excluída',
+};
+export const ROTULO_EXCLUSAO = {
+  arquivo_outra_unidade: 'Arquivo de outra unidade', competencia_errada: 'Competência errada',
+  duplicidade: 'Registro em duplicidade', arquivo_errado: 'Arquivo errado, incompleto ou corrompido', outro: 'Outro motivo',
 };
 export const ROTULO_GRAVIDADE = { bloqueante: 'Bloqueante', atencao: 'Atenção', informativo: 'Informativo', ok: 'Sem pendências' };
 export const ROTULO_AJUSTE = {
