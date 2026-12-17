@@ -18,6 +18,8 @@ com o PDF, aplica as regras de conferência e organiza a análise até o parecer
 | `supabase/migracoes/002_regras.sql` | Carrega o catálogo das 21 regras de conferência. |
 | `supabase/migracoes/003_usuarios.sql` | Gestão de usuários dentro do sistema e proteções de acesso. |
 | `supabase/funcoes/gerenciar-usuarios/index.ts` | Função que cadastra, exclui e redefine a senha de usuários (tela Usuários). |
+| `supabase/migracoes/004_sugestoes.sql` | Tela Sugestões: tabela, regras de acesso e espaço privado para os anexos. |
+| `supabase/funcoes/notificar-sugestao/index.ts` | Função que manda cada sugestão, com os anexos, para o e-mail do desenvolvedor. |
 | `supabase/funcoes/sincronizar-unidades/index.ts` | Função que traz unidades, OSS e contratos da base única do SEI Monitor. |
 | `supabase/central/vitrine_unidades_ggccg.sql` | Roda no Supabase do **SEI Monitor**: cria a "vitrine" somente leitura da base única. |
 | `ferramentas/` | Scripts para atualizar o plano de contas quando sair um modelo novo da PCF. |
@@ -96,6 +98,29 @@ qualquer subpasta.
 
 Enquanto a vitrine não estiver no ar, o administrador pode incluir unidades à mão. Use o **mesmo
 código** da base única (ex.: `un_001`) para a sincronização reconhecer a unidade depois.
+
+### 3.7 Sugestões de melhoria
+Todo usuário ativo vê **Sugestões** no menu lateral e envia melhorias, problemas ou ideias, com até
+5 anexos (imagem, PDF, Word ou Excel, até 10 MB cada; um print da tela pode ser colado com Ctrl+V).
+Cada pessoa acompanha as próprias sugestões e a resposta. Só o **administrador** vê todas, muda a
+situação (nova, em análise, planejada, implementada, não será feita) e responde. Cada sugestão chega
+por e-mail em ggccg.sistema@gmail.com.
+
+1. No SQL Editor do GGCCG, rode `supabase/migracoes/004_sugestoes.sql`.
+2. Crie uma conta gratuita no **Resend** (resend.com) **com o e-mail ggccg.sistema@gmail.com**, por
+   e-mail e senha, e confirme pelo link que chega na caixa de entrada. Em **API Keys → Create API Key**
+   (permissão *Sending access*), copie a chave, que começa com `re_`. Ela só aparece uma vez.
+3. No Supabase do GGCCG: **Edge Functions → Deploy a new function → Via editor**, nome
+   `notificar-sugestao`, cole `supabase/funcoes/notificar-sugestao/index.ts` e publique.
+4. Em **Edge Functions → Secrets**, cadastre `RESEND_API_KEY` com a chave do passo 2.
+5. Teste: envie uma sugestão pelo sistema. Em **Sugestões → Recebidas**, a coluna **E-mail** mostra
+   "enviado" ou, ao passar o mouse, o motivo da falha. Na sugestão, o botão **Tentar enviar de novo**
+   repete o envio.
+
+Observações: o plano gratuito do Resend envia até 100 e-mails por dia. Sem domínio próprio, o Resend
+só entrega para o e-mail dono da conta; por isso a conta precisa ser a do ggccg.sistema@gmail.com.
+Se o primeiro e-mail cair em Spam, marque "Não é spam". Sem a chave, a sugestão é gravada do mesmo
+jeito e aparece para o administrador no sistema. No modo treinamento, a sugestão fica só no navegador.
 
 ## 4. Como funciona no dia a dia
 

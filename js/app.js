@@ -11,6 +11,7 @@ const TELAS = {
   pcf: () => import('./telas/pcf.js'),
   unidade: () => import('./telas/unidade.js'),
   cadastros: () => import('./telas/cadastros.js'),
+  sugestoes: () => import('./telas/sugestoes.js'),
 };
 
 export const estado = { usuario: null };
@@ -44,7 +45,8 @@ function telaLogin() {
       estado.usuario = await api.entrar(email.value.trim(), senha.value);
       if (!estado.usuario) { msg.textContent = 'Usuário sem perfil no sistema. Fale com o administrador.'; return; }
       if (estado.usuario.ativo === false) { msg.textContent = 'Seu acesso ainda não foi liberado. Peça à gestora ou ao administrador para ativá-lo.'; await api.sair(); return; }
-      location.hash = '#/painel'; location.reload();
+      if (!/^#\/[a-z]/.test(location.hash)) location.hash = '#/painel';   // quem veio por um link (ex.: e-mail de sugestão) cai na tela certa
+      location.reload();
     } catch (e) { msg.textContent = e.message; }
   };
   const esqueci = async () => {
@@ -97,6 +99,14 @@ function telaDefinirSenha() {
 }
 
 let menuEl, conteudoEl;
+// Para o administrador, o menu mostra quantas sugestões novas aguardam leitura.
+const contadorSugestoes = h('span', { class: 'cont oculto', title: 'Sugestões novas' });
+export async function atualizarContadorSugestoes() {
+  if (estado.usuario?.perfil !== 'admin') return;
+  const n = await api.contarSugestoesNovas().catch(() => 0);
+  contadorSugestoes.textContent = n;
+  contadorSugestoes.classList.toggle('oculto', !n);
+}
 function montarMoldura() {
   limpar(raiz);
   const u = estado.usuario;
@@ -108,7 +118,9 @@ function montarMoldura() {
   ];
   menuEl = h('nav', { class: 'menu', 'aria-label': 'Menu principal' },
     itensMenu.map(([r, ic, t]) => h('a', { href: `#/${r}`, 'data-rota': r }, h('span', { class: 'ic' }, ic), t)),
-    ['admin', 'gestora'].includes(u.perfil) ? [h('div', { class: 'grupo' }, 'Gestão'), h('a', { href: '#/cadastros', 'data-rota': 'cadastros' }, h('span', { class: 'ic' }, '⚙'), 'Cadastros e regras')] : null);
+    ['admin', 'gestora'].includes(u.perfil) ? [h('div', { class: 'grupo' }, 'Gestão'), h('a', { href: '#/cadastros', 'data-rota': 'cadastros' }, h('span', { class: 'ic' }, '⚙'), 'Cadastros e regras')] : null,
+    h('div', { class: 'grupo' }, 'Sistema'),
+    h('a', { href: '#/sugestoes', 'data-rota': 'sugestoes', title: 'Envie sugestões de melhoria do sistema' }, h('span', { class: 'ic' }, '✎'), 'Sugestões', contadorSugestoes));
   conteudoEl = h('main', { class: 'conteudo', id: 'conteudo' });
   const topo = h('header', { class: 'topo' },
     h('div', { class: 'marca' }, h('div', { class: 'selo' }, 'CG'), h('div', {}, `${CONFIG.SIGLA} · Monitoramento Financeiro`, h('small', {}, 'Contratos de Gestão · SES-PE'))),
@@ -126,6 +138,7 @@ function montarMoldura() {
   if (MODO_DEMO) raiz.append(h('div', { class: 'demo-aviso' }, 'MODO DEMONSTRAÇÃO — os dados ficam só neste navegador. Configure o Supabase em js/config.js para uso real.'));
   if (MODO_TREINO) raiz.append(h('div', { class: 'demo-aviso treino-aviso' }, 'MODO TREINAMENTO — nada do que você fizer aqui vai para o sistema oficial. Os registros ficam só neste navegador e podem ser apagados a qualquer momento.'));
   raiz.append(topo, h('div', { class: 'casca' }, menuEl, conteudoEl));
+  atualizarContadorSugestoes();
 }
 
 async function entrarTreino() {

@@ -6,6 +6,18 @@ import { CATALOGO, situacaoGeral } from './nucleo/regras.js';
 
 const anoDe = (c) => Number(String(c).slice(0, 4));
 const compData = (c) => (String(c).length === 7 ? `${c}-01` : String(c).slice(0, 10));
+const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = (crypto.getRandomValues(new Uint8Array(1))[0] & 15); return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
+
+// Anexos das sugestões: tipos aceitos (o espaço de arquivos do Supabase confere de novo).
+export const TIPOS_ANEXO = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
+export const LIMITE_ANEXO = 10 * 1024 * 1024;
+export const MAX_ANEXOS = 5;
+export const extensao = (nome) => String(nome).toLowerCase().split('.').pop();
+const nomeSeguro = (nome) => String(nome).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/_+/g, '_').slice(-80);
 
 // ============================================================ SUPABASE
 function apiSupabase() {
@@ -116,6 +128,53 @@ function apiSupabase() {
         .eq('status', 'excluida').order('excluido_em', { ascending: false }));
     },
     async registrarEvento(pcfId, tipo, descricao) { return ok(await sb.from('eventos').insert({ pcf_id: pcfId, tipo, descricao })); },
+
+    // ---------------------------------------------------------------- sugestões
+    // Cada pessoa vê as próprias; o administrador vê todas (regras da migração 004).
+    async sugestoes() { return ok(await sb.from('sugestoes').select('*').order('criado_em', { ascending: false })); },
+    async contarSugestoesNovas() {
+      const { count, error } = await sb.from('sugestoes').select('id', { count: 'exact', head: true }).eq('status', 'nova');
+      return error ? 0 : count || 0;
+    },
+    // Sobe os anexos, grava a sugestão e pede o aviso por e-mail ao desenvolvedor.
+    async enviarSugestao(dados, arquivos = [], progresso = () => {}) {
+      const { data: sessao } = await sb.auth.getSession();
+      const uid = sessao.session?.user?.id;
+      if (!uid) throw new Error('Sessão expirada. Entre de novo no sistema.');
+      const id = novoId();
+      const anexos = [];
+      let nova;
+      try {
+        for (const [i, f] of arquivos.entries()) {
+          progresso(`Enviando anexo ${i + 1} de ${arquivos.length}: ${f.name}…`);
+          const tipo = TIPOS_ANEXO[extensao(f.name)];
+          const caminho = `${uid}/${id}/${i + 1}-${nomeSeguro(f.name)}`;
+          const { error } = await sb.storage.from('sugestoes').upload(caminho, f, { contentType: tipo, upsert: false });
+          if (error) throw new Error(`Não foi possível enviar o anexo "${f.name}": ${traduzirErro(error.message)}`);
+          anexos.push({ caminho, nome: f.name, tipo, tamanho: f.size });
+        }
+        progresso('Gravando a sugestão…');
+        nova = ok(await sb.from('sugestoes').insert({ id, ...dados, anexos }).select('id, numero').single());
+      } catch (e) {
+        if (anexos.length) await sb.storage.from('sugestoes').remove(anexos.map((a) => a.caminho)).catch(() => {});
+        throw e;
+      }
+      progresso('Avisando o desenvolvedor por e-mail…');
+      let email;
+      try { email = await invocar('notificar-sugestao', { id, site: location.href.split('#')[0] }); } catch (e) { email = { enviado: false, motivo: e.message }; }
+      return { ...nova, email };
+    },
+    async reenviarEmailSugestao(id) { return invocar('notificar-sugestao', { id, reenviar: true, site: location.href.split('#')[0] }); },
+    async responderSugestao(id, campos) { return ok(await sb.from('sugestoes').update(campos).eq('id', id)); },
+    async excluirSugestao(s) {
+      if (s.anexos?.length) await sb.storage.from('sugestoes').remove(s.anexos.map((a) => a.caminho));
+      return ok(await sb.from('sugestoes').delete().eq('id', s.id));
+    },
+    async abrirAnexo(a) {
+      const { data, error } = await sb.storage.from('sugestoes').createSignedUrl(a.caminho, 300, { download: a.nome });
+      if (error) throw new Error(traduzirErro(error.message));
+      return data.signedUrl;
+    },
   };
 }
 
@@ -124,6 +183,10 @@ function traduzirErro(m) {
   if (/Email not confirmed/i.test(m)) return 'Confirme o seu e-mail antes de entrar (veja a caixa de entrada).';
   if (/row-level security/i.test(m)) return 'O seu perfil não tem permissão para esta ação.';
   if (/Failed to fetch/i.test(m)) return 'Sem conexão com o servidor. Verifique a internet.';
+  if (/mime type .* not supported|invalid_mime_type/i.test(m)) return 'Tipo de arquivo não aceito. Use imagem, PDF, Word ou Excel.';
+  if (/exceeded the maximum allowed size|Payload too large|entity too large/i.test(m)) return 'Arquivo maior que o limite de 10 MB.';
+  if (/Bucket not found/i.test(m)) return 'O espaço de anexos ainda não foi criado. Rode a migração 004 no Supabase.';
+  if (/relation .*sugestoes.* does not exist|Could not find the table 'public.sugestoes'/i.test(m)) return 'A tabela de sugestões ainda não existe. Rode a migração 004 no Supabase.';
   return m;
 }
 
@@ -295,6 +358,35 @@ function apiDemo() {
     },
     async excluidos() { return []; },
     async registrarEvento(pcfId, tipo, descricao) { ev(pcfId, tipo, descricao); salvar(); },
+
+    // Sugestões no treinamento/demonstração: ficam só neste navegador, sem o conteúdo
+    // dos anexos (só nome e tamanho), e nada é enviado ao desenvolvedor.
+    async sugestoes() {
+      const todas = (db.sugestoes || []).slice().sort((a, b) => b.criado_em.localeCompare(a.criado_em));
+      return db.usuario.perfil === 'admin' ? todas : todas.filter((x) => x.autor_id === db.usuario.id);
+    },
+    async contarSugestoesNovas() { return (db.sugestoes || []).filter((x) => x.status === 'nova').length; },
+    async enviarSugestao(dados, arquivos = []) {
+      if (!db.usuario.ativo) throw new Error('Seu acesso não está liberado para enviar sugestões.');
+      db.sugestoes = db.sugestoes || [];
+      const id = uid();
+      const numero = db.sugestoes.reduce((m, x) => Math.max(m, x.numero), 0) + 1;
+      db.sugestoes.push({ ...dados, id, numero, autor_id: db.usuario.id, autor_nome: db.usuario.nome, autor_email: db.usuario.email, autor_perfil: db.usuario.perfil,
+        anexos: arquivos.map((f, i) => ({ caminho: `${db.usuario.id}/${id}/${i + 1}`, nome: f.name, tipo: TIPOS_ANEXO[extensao(f.name)], tamanho: f.size })),
+        status: 'nova', resposta: null, criado_em: new Date().toISOString() });
+      salvar();
+      return { id, numero, email: { enviado: false, motivo: MODO_TREINO ? 'No modo treinamento nada é enviado ao desenvolvedor.' : 'No modo demonstração nada é enviado ao desenvolvedor.' } };
+    },
+    async reenviarEmailSugestao() { throw new Error('No treinamento e na demonstração não há envio de e-mail.'); },
+    async responderSugestao(id, campos) {
+      if (db.usuario.perfil !== 'admin') throw new Error('Só o administrador do sistema altera as sugestões.');
+      Object.assign(db.sugestoes.find((x) => x.id === id), campos, { respondido_por: db.usuario.id, respondido_em: new Date().toISOString() }); salvar();
+    },
+    async excluirSugestao(s) {
+      if (db.usuario.perfil !== 'admin') throw new Error('Só o administrador do sistema exclui sugestões.');
+      db.sugestoes = db.sugestoes.filter((x) => x.id !== s.id); salvar();
+    },
+    async abrirAnexo() { throw new Error('No treinamento e na demonstração o conteúdo dos anexos não é guardado.'); },
   };
 }
 
