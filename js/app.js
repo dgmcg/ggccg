@@ -12,6 +12,7 @@ const TELAS = {
   unidade: () => import('./telas/unidade.js'),
   cadastros: () => import('./telas/cadastros.js'),
   sugestoes: () => import('./telas/sugestoes.js'),
+  atividades: () => import('./telas/atividades.js'),
 };
 
 export const estado = { usuario: null };
@@ -29,6 +30,7 @@ async function iniciar() {
   if (estado.usuario && estado.usuario.ativo === false) { await api.sair(); estado.usuario = null; }
   if (!estado.usuario) return telaLogin();
   montarMoldura();
+  api.marcarAcesso();   // primeiro uso do dia entra no registro de atividades
   window.addEventListener('hashchange', rotear);
   rotear();
 }
@@ -118,7 +120,8 @@ function montarMoldura() {
   ];
   menuEl = h('nav', { class: 'menu', 'aria-label': 'Menu principal' },
     itensMenu.map(([r, ic, t]) => h('a', { href: `#/${r}`, 'data-rota': r }, h('span', { class: 'ic' }, ic), t)),
-    ['admin', 'gestora'].includes(u.perfil) ? [h('div', { class: 'grupo' }, 'Gestão'), h('a', { href: '#/cadastros', 'data-rota': 'cadastros' }, h('span', { class: 'ic' }, '⚙'), 'Cadastros e regras')] : null,
+    ['admin', 'gestora'].includes(u.perfil) ? [h('div', { class: 'grupo' }, 'Gestão'), h('a', { href: '#/cadastros', 'data-rota': 'cadastros' }, h('span', { class: 'ic' }, '⚙'), 'Cadastros e regras'),
+      u.perfil === 'admin' ? h('a', { href: '#/atividades', 'data-rota': 'atividades', title: 'Histórico de tudo o que foi feito no sistema' }, h('span', { class: 'ic' }, '🕘'), 'Registro de atividades') : null] : null,
     h('div', { class: 'grupo' }, 'Sistema'),
     h('a', { href: '#/sugestoes', 'data-rota': 'sugestoes', title: 'Envie sugestões de melhoria do sistema' }, h('span', { class: 'ic' }, '✎'), 'Sugestões', contadorSugestoes));
   conteudoEl = h('main', { class: 'conteudo', id: 'conteudo' });

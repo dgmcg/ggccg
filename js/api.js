@@ -37,6 +37,13 @@ function apiSupabase() {
     return data;
   }
 
+  // Registro de atividades feitas pela tela (entrada, saída, usuários, unidades).
+  // Nunca interrompe a ação principal: se falhar, segue sem registrar.
+  const registrar = async (acao, descricao, alvo = null, detalhes = {}) => {
+    try { await sb.rpc('registrar_atividade', { p_acao: acao, p_descricao: descricao, p_alvo: alvo, p_detalhes: detalhes }); } catch { /* sem registro */ }
+  };
+  const ROTULO_PERFIL_REG = { admin: 'administrador', gestora: 'gestora', analista: 'analista', leitura: 'leitura' };
+
   return {
     demo: false,
     async sessao() {
@@ -47,11 +54,18 @@ function apiSupabase() {
       }
       return perfilCache ? { ...perfilCache, email: data.session.user.email } : null;
     },
-    async entrar(email, senha) { ok(await sb.auth.signInWithPassword({ email, password: senha })); perfilCache = null; return this.sessao(); },
+    async entrar(email, senha) {
+      ok(await sb.auth.signInWithPassword({ email, password: senha })); perfilCache = null;
+      const u = await this.sessao();
+      if (u?.ativo) await registrar('login', 'Entrou no sistema');
+      return u;
+    },
+    // Primeiro uso do dia de quem já estava conectado (o banco ignora repetições no mesmo dia).
+    async marcarAcesso() { await registrar('acesso', 'Acessou o sistema (já estava conectado)'); },
     async cadastrar(email, senha, nome) { return ok(await sb.auth.signUp({ email, password: senha, options: { data: { nome } } })); },
     async redefinirSenha(email) { return ok(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.href.split('#')[0] })); },
-    async sair() { await sb.auth.signOut(); perfilCache = null; },
-    async definirSenha(nova) { return ok(await sb.auth.updateUser({ password: nova })); },
+    async sair() { await registrar('logout', 'Saiu do sistema'); await sb.auth.signOut(); perfilCache = null; },
+    async definirSenha(nova) { const r = ok(await sb.auth.updateUser({ password: nova })); await registrar('senha_propria', 'Definiu ou trocou a própria senha'); return r; },
 
     async unidades({ todas = false } = {}) {
       const us = ok(await sb.from('unidades').select('*').order('nome'));
@@ -61,10 +75,28 @@ function apiSupabase() {
         .filter((u) => todas || (u.ativo && u.config.monitorada));
     },
     async salvarConfigUnidade(codigo, campos) { return ok(await sb.from('unidades_config').upsert({ unidade_codigo: codigo, ...campos, atualizado_em: new Date().toISOString() })); },
-    async incluirUnidadeManual(u) { return ok(await sb.from('unidades').insert({ ...u, origem: 'manual' })); },
-    async sincronizarUnidades() { return invocar('sincronizar-unidades', {}); },
+    async incluirUnidadeManual(u) {
+      const r = ok(await sb.from('unidades').insert({ ...u, origem: 'manual' }));
+      await registrar('unidade_incluida', `Incluiu manualmente a unidade ${u.codigo} · ${u.nome}`, [u.sigla, u.nome].filter(Boolean).join(' · '));
+      return r;
+    },
+    async sincronizarUnidades() {
+      const r = await invocar('sincronizar-unidades', {});
+      await registrar('unidades_sincronizadas', `Atualizou as unidades pela base única do SEI Monitor${r?.recebidas !== undefined ? ` (${r.recebidas} recebidas, ${r.desativadas || 0} desativadas)` : ''}`);
+      return r;
+    },
     // Cadastro, exclusão e senha de usuários (função "gerenciar-usuarios"; só admin e gestora).
-    async gerenciarUsuario(acao, dados = {}) { return invocar('gerenciar-usuarios', { acao, site: location.href.split('#')[0], ...dados }); },
+    async gerenciarUsuario(acao, dados = {}) {
+      const alvo = dados.id ? (await sb.from('perfis').select('nome, email').eq('id', dados.id).maybeSingle()).data : null;
+      const r = await invocar('gerenciar-usuarios', { acao, site: location.href.split('#')[0], ...dados });
+      const quem = alvo ? `${alvo.nome || alvo.email}` : '';
+      const sobre = alvo ? [alvo.nome, alvo.email].filter(Boolean).join(' · ') : null;
+      if (acao === 'criar') await registrar('usuario_criado', `Cadastrou ${dados.nome || dados.email} como ${ROTULO_PERFIL_REG[dados.perfil] || dados.perfil}, ${dados.modo === 'convite' ? 'com convite por e-mail' : 'com senha provisória'}`, [dados.nome, dados.email].filter(Boolean).join(' · '));
+      if (acao === 'excluir') await registrar('usuario_excluido', `Excluiu o usuário ${quem}`, sobre);
+      if (acao === 'senha') await registrar('usuario_senha', `Definiu uma senha provisória para ${quem}`, sobre);
+      if (acao === 'link') await registrar('usuario_link', `Enviou link de redefinição de senha para ${quem}`, sobre);
+      return r;
+    },
     async perfis() { return ok(await sb.from('perfis').select('*').order('nome')); },
     async salvarPerfil(id, campos) { perfilCache = null; return ok(await sb.from('perfis').update(campos).eq('id', id)); },
     async regras() { return ok(await sb.from('regras').select('*').order('codigo')); },
@@ -128,6 +160,20 @@ function apiSupabase() {
         .eq('status', 'excluida').order('excluido_em', { ascending: false }));
     },
     async registrarEvento(pcfId, tipo, descricao) { return ok(await sb.from('eventos').insert({ pcf_id: pcfId, tipo, descricao })); },
+
+    // ---------------------------------------------------------------- registro de atividades (só administrador)
+    async atividades({ de, ate, por, area, busca, automaticos = false, pagina = 0, tamanho = 50 } = {}) {
+      let q = sb.from('vw_atividades').select('*', { count: 'exact' }).order('em', { ascending: false }).order('id', { ascending: false });
+      if (de) q = q.gte('em', de);
+      if (ate) q = q.lt('em', ate);
+      if (por) q = q.eq('por', por);
+      if (area) q = q.eq('area', area);
+      if (!automaticos) q = q.eq('automatico', false);
+      if (busca) q = q.ilike('texto', `%${busca.toLowerCase().replace(/[%_\\]/g, (c) => `\\${c}`)}%`);
+      const { data, count, error } = await q.range(pagina * tamanho, pagina * tamanho + tamanho - 1);
+      if (error) throw new Error(/vw_atividades/.test(error.message) ? 'O registro de atividades ainda não foi criado. Rode a migração 005 no Supabase.' : traduzirErro(error.message));
+      return { linhas: data, total: count ?? data.length };
+    },
 
     // ---------------------------------------------------------------- sugestões
     // Cada pessoa vê as próprias; o administrador vê todas (regras da migração 004).
@@ -387,6 +433,8 @@ function apiDemo() {
       db.sugestoes = db.sugestoes.filter((x) => x.id !== s.id); salvar();
     },
     async abrirAnexo() { throw new Error('No treinamento e na demonstração o conteúdo dos anexos não é guardado.'); },
+    async marcarAcesso() {},
+    async atividades() { throw new Error('O registro de atividades só existe no sistema oficial.'); },
   };
 }
 

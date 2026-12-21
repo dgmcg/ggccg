@@ -208,4 +208,21 @@ pre.parecer { white-space: pre-wrap; font-family: inherit; }
 .sg-resposta { background: var(--verde-claro); border-left: 4px solid var(--verde); border-radius: 6px; padding: 10px 14px; margin-top: 12px; }
 .sg-resposta > div { white-space: pre-wrap; margin-top: 4px; }
 .sg-gestao { border-top: 1px solid var(--linha); margin-top: 14px; padding-top: 12px; }
+/* registro de atividades */
+.at-filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.at-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--tinta-2); cursor: pointer; }
+.at-tabela td { vertical-align: top; }
+.at-tabela td:nth-child(2) { min-width: 150px; }
+.at-tabela tr.at-auto td { color: var(--tinta-3); }
+.etiqueta.at-acesso { background: #eef1f6; color: var(--tinta-2); }
+.etiqueta.at-pcf { background: var(--azul-claro); color: var(--azul-escuro); }
+.etiqueta.at-ajuste { background: #efe6fb; color: #5b2ca0; }
+.etiqueta.at-alerta { background: var(--amarelo-claro); color: #8a5a00; }
+.etiqueta.at-unidade, .etiqueta.at-regra { background: var(--verde-claro); color: #087a37; }
+.etiqueta.at-usuario { background: #fde8e8; color: var(--vermelho); }
+.etiqueta.at-sugestao { background: #e6f4f8; color: #0b6b85; }
+.modal:has(.at-detalhe) { width: 760px; }
+.at-diff td { font-size: 13px; word-break: break-word; }
+.at-tecnico { margin-top: 12px; font-size: 12px; color: var(--tinta-3); }
+.at-tecnico pre { max-height: 260px; overflow: auto; background: var(--fundo); padding: 10px; border-radius: 6px; font-size: 11.5px; }
 @media print { .menu, .topo, .acoes, .abas { display: none !important; } .casca { display: block; } }

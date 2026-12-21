@@ -19,6 +19,7 @@ com o PDF, aplica as regras de conferência e organiza a análise até o parecer
 | `supabase/migracoes/003_usuarios.sql` | Gestão de usuários dentro do sistema e proteções de acesso. |
 | `supabase/funcoes/gerenciar-usuarios/index.ts` | Função que cadastra, exclui e redefine a senha de usuários (tela Usuários). |
 | `supabase/migracoes/004_sugestoes.sql` | Tela Sugestões: tabela, regras de acesso e espaço privado para os anexos. |
+| `supabase/migracoes/005_atividades.sql` | Registro de atividades: trilha completa de quem fez o quê, visível só para o administrador. |
 | `supabase/funcoes/notificar-sugestao/index.ts` | Função que manda cada sugestão, com os anexos, para o e-mail do desenvolvedor. |
 | `supabase/funcoes/sincronizar-unidades/index.ts` | Função que traz unidades, OSS e contratos da base única do SEI Monitor. |
 | `supabase/central/vitrine_unidades_ggccg.sql` | Roda no Supabase do **SEI Monitor**: cria a "vitrine" somente leitura da base única. |
@@ -121,6 +122,24 @@ Observações: o plano gratuito do Resend envia até 100 e-mails por dia. Sem do
 só entrega para o e-mail dono da conta; por isso a conta precisa ser a do ggccg.sistema@gmail.com.
 Se o primeiro e-mail cair em Spam, marque "Não é spam". Sem a chave, a sugestão é gravada do mesmo
 jeito e aparece para o administrador no sistema. No modo treinamento, a sugestão fica só no navegador.
+
+### 3.8 Registro de atividades (administrador)
+No SQL Editor do GGCCG, rode `supabase/migracoes/005_atividades.sql`. Não há função nem segredo.
+O administrador passa a ver **Registro de atividades** no menu (grupo Gestão): tudo o que cada pessoa
+fez, com data e hora, filtros por período, pessoa, área e texto, o detalhe de cada mudança (antes e
+depois) e exportação para Excel.
+
+- **Entra no registro:** entrada e saída do sistema (com IP e navegador), primeiro acesso do dia,
+  troca de senha; registro, mudança de situação, publicação e exclusão de PCF; ajustes; decisão sobre
+  alertas; regras; configuração e inclusão de unidades; sincronização com a base única; cadastro,
+  perfil, liberação, senha e exclusão de usuários; sugestões.
+- **Registros automáticos** (alertas gerados pela conferência, versão substituída, envio de e-mail,
+  mudanças feitas pelo próprio sistema) ficam ocultos até marcar "Mostrar registros automáticos".
+- **Ninguém altera nem apaga** o registro pelo sistema. Só o administrador o consulta.
+- O que foi feito direto no painel do Supabase (SQL Editor) aparece como **Sistema**.
+- O histórico das PCFs, ajustes, alertas, regras, unidades e usuários já vinha sendo gravado desde a
+  migração 001, então ele aparece completo. Entradas no sistema e sugestões contam a partir da 005.
+- Tentativas de entrada com senha errada não aparecem aqui: veja em **Supabase → Authentication → Logs**.
 
 ## 4. Como funciona no dia a dia
 
